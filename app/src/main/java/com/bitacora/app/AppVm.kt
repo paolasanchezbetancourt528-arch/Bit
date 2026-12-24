@@ -66,7 +66,7 @@ class Player {
                 key = null
                 try {
                     it.release()
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                 }
                 mp = null
             }
@@ -75,7 +75,7 @@ class Player {
             key = k
             playing = true
             progress = 0f
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             stop()
         }
     }
@@ -84,7 +84,7 @@ class Player {
         val m = mp ?: return
         try {
             if (m.isPlaying && m.duration > 0) progress = m.currentPosition.toFloat() / m.duration.toFloat()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
         }
     }
 
@@ -93,11 +93,11 @@ class Player {
         if (m != null) {
             try {
                 m.stop()
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
             }
             try {
                 m.release()
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
             }
         }
         mp = null
@@ -192,7 +192,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setBusy(s: String?) {
+    fun postBusy(s: String?) {
         viewModelScope.launch(Dispatchers.Main) { busy = s }
     }
 
@@ -332,6 +332,27 @@ class AppVm(app: Application) : AndroidViewModel(app) {
 
     private fun doImport(uri: Uri) {
         viewModelScope.launch {
+            // Si ya existe un chat con el mismo nombre, se actualiza en vez de duplicarlo.
+            val match: String? = try {
+                withContext(Dispatchers.IO) {
+                    val (n0, s0) = repo.queryName(uri)
+                    val key = Wa.title(emptyList(), n0, null).trim().lowercase()
+                    if (key.isEmpty()) {
+                        null
+                    } else {
+                        repo.listMetas().firstOrNull { m ->
+                            m.sources.none { it.name == n0 && it.size == s0 } &&
+                                m.title.trim().lowercase() == key
+                        }?.id
+                    }
+                }
+            } catch (e: Throwable) {
+                null
+            }
+            if (match != null) {
+                doUpdate(match, uri)
+                return@launch
+            }
             busy = "Importando chat…"
             try {
                 val r = withContext(Dispatchers.IO) {
@@ -352,7 +373,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                             meta.lastOpened = System.currentTimeMillis()
                             repo.saveMeta(meta)
                             id
-                        } catch (e: Exception) {
+                        } catch (e: Throwable) {
                             repo.deleteChat(id)
                             throw e
                         }
@@ -360,7 +381,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                 }
                 busy = null
                 openChat(r)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 busy = null
                 snack(e.message ?: "No pude importar ese archivo")
             }
@@ -384,7 +405,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                             for (s in meta.sources) old = Wa.mergeTwo(old, repo.parseSource(s, chatId).messages).messages
                             val merged = Wa.mergeTwo(old, newP.messages)
                             Triple(src, merged.added, merged.overlap)
-                        } catch (e: Exception) {
+                        } catch (e: Throwable) {
                             File(repo.chatDir(chatId), src.file).delete()
                             throw e
                         }
@@ -398,7 +419,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                 } else {
                     commitUpdate(chatId, r.first, r.second)
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 busy = null
                 snack(e.message ?: "No pude actualizar el chat")
             }
@@ -477,7 +498,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                 session = s
                 stack = if (replace && stack.size > 1) stack.dropLast(1) + Screen.Chat else stack + Screen.Chat
                 busy = null
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 busy = null
                 snack(e.message ?: "No pude abrir el chat")
             }
@@ -623,7 +644,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                     s.bgBmp = bmp.asImageBitmap()
                 }
                 touch(s.meta)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 snack(e.message ?: "No pude usar esa imagen")
             }
         }
@@ -664,7 +685,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                 bmpCache.put(key, bmp)
                 bmp.asImageBitmap()
             } else null
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             null
         }
     }
@@ -690,7 +711,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                 exportCtx = c
                 busy = null
                 showExportSheet = true
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 busy = null
                 snack(e.message ?: "No pude preparar el chat")
             }
@@ -712,19 +733,19 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                 "Exportado: $base.txt"
             }
             "zip" -> setJob("$base.zip") { out ->
-                exporter.writeZip(c, base, out) { setBusy(it) }
+                exporter.writeZip(c, base, out) { postBusy(it) }
                 "Exportado: $base.zip"
             }
             "html" -> setJob("$base.html") { out ->
-                exporter.writeHtml(c, false, out) { setBusy(it) }
+                exporter.writeHtml(c, false, out) { postBusy(it) }
                 "Exportado: $base.html"
             }
             "htmlimg" -> setJob("$base.html") { out ->
-                exporter.writeHtml(c, true, out) { setBusy(it) }
+                exporter.writeHtml(c, true, out) { postBusy(it) }
                 "Exportado: $base.html"
             }
             "mp3zip" -> setJob("Audios de " + safeName(c.title) + ".zip") { out ->
-                val n = exporter.writeMp3Zip(c, out) { setBusy(it) }
+                val n = exporter.writeMp3Zip(c, out) { postBusy(it) }
                 "Se exportaron $n audios en MP3"
             }
         }
@@ -734,7 +755,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         val s = session ?: return
         val id = s.meta.id
         setJob(item.base.substringBeforeLast('.') + ".mp3") { out ->
-            val bytes = exporter.audioToMp3(id, item.ref, item.base) { p -> setBusy("Convirtiendo a MP3… " + (p * 100).toInt() + "%") }
+            val bytes = exporter.audioToMp3(id, item.ref, item.base) { p -> postBusy("Convirtiendo a MP3… " + (p * 100).toInt() + "%") }
             out.write(bytes)
             "Guardado como MP3"
         }
@@ -763,7 +784,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                 }
                 busy = null
                 snack(msg)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 busy = null
                 snack(e.message ?: "No pude guardar el archivo")
             }
